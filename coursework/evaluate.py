@@ -18,8 +18,6 @@ import solution
 
 OUT = Path(__file__).resolve().parent / "results"
 OPTIONS = {
-    "fixed": {"strength": 0.65, "legacy": True},
-    "fixed_no_history": {"legacy": True, "prior": False, "temp": False},
     "constant": {"strength": 0.65},
     "ungated": {"strength": 0.85},
     "no_history": {"prior": False, "temp": False},
@@ -169,7 +167,7 @@ def replay(df):
                         target.assign(
                             **{
                                 k: pred[k]
-                                for k in ["fixed", "ungated", "no_history", "full"]
+                                for k in ["no_transition", "constant", "ungated", "full"]
                             }
                         )
                     )
@@ -220,10 +218,21 @@ def summarize(daily):
 
     # 以互不重叠的预测日期切分，检查不同季节的切换日是否同向变化。
     switches = daily[daily.change].groupby("train_days")
-    check = switches[["fixed_no_history", "fixed", "no_history", "full"]].mean()
+    check = switches[["no_transition", "constant", "ungated", "full"]].mean()
     check["n"] = switches.size()
-    check["gain"] = check.fixed - check.full
+    check["gain"] = check.ungated - check.full
     check.to_csv(OUT / "by_period.csv")
+
+    # 以固定指数对照 0.65 为界，统计事前降权和事后实测跨档的对应关系。
+    # 分组只用于解释结果，实际预测始终使用连续指数。
+    signal = dev.groupby((dev.exponent < 0.65).rename("below_065")).agg(
+        n=("change", "size"),
+        switches=("change", "sum"),
+        switch_rate=("change", "mean"),
+        fixed_085=("ungated", "mean"),
+        adaptive=("full", "mean"),
+    )
+    signal.to_csv(OUT / "signal.csv")
 
     # 在同一折中每隔八日抽取一天，依次移动起点，检查结果对取样日期的依赖。
     phase = dev.groupby(["site", "train_days"]).cumcount() % 8 + 1
@@ -261,7 +270,7 @@ def summarize(daily):
             return block[np.arange(3)[None, :, None], draw].sum((1, 2))
 
         counts = total(subset)
-        for method in ("fixed", "constant", "ungated", "no_history"):
+        for method in ("no_transition", "constant", "ungated", "no_history"):
             diff = (dev[method] - dev.full).where(subset, 0)
             lo, hi = np.percentile(total(diff) / counts, [2.5, 97.5])
             rows.append([label, method, subset.sum(), diff[subset].mean(), lo, hi])
@@ -400,6 +409,6 @@ if __name__ == "__main__":
     data = pd.read_csv(OUT.parent / "train.csv", parse_dates=["time"])
     check(data)
     check_interface(data)
-    diagnostics(data[data.time.dt.dayofyear <= 333])
+    diagnostics(data[data.time.dt.dayofyear <= 253])
     summarize(replay(data))
     plot()

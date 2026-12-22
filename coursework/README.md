@@ -2,7 +2,7 @@
 
 《随机过程》期末作业　[实验报告](实验报告.pdf) · [课堂汇报](汇报.pptx)
 
-本项目复现明月·万象路线 B 的光伏功率滚动评测，比较不同辐照变化下的预测误差，并在三个模拟场站上检验天气延续与切换时历史观测的作用。
+本项目复现明月·万象路线 B 的光伏功率滚动评测，比较不同辐照变化下的预测误差，并研究怎样根据次日预报调整昨日天气状态对功率预测的影响。第三题保持五项特征不变，对比无转移修正、两种固定指数和自适应指数在天气延续日和切换日的表现。
 
 ## 第三题自测
 
@@ -15,7 +15,7 @@ python run.py
 
 默认验证取各站 12 月 7、15、23、31 日，昨日值法的 nMAE 为 2.4727%，本组模型为 1.4981%。
 
-文件评测使用 `python run.py input predictions.csv`。将课程提供的 `history.csv` 和 `forecast.csv` 放入 `input/`。每个样本输入同站七天历史和一天预报，输出按预报时间排列的 96 个功率值，单位为 MW。
+文件评测使用 `python run.py input predictions.csv`。将课程提供的 `history.csv` 和 `forecast.csv` 放入 `input/`。每个样本输入同站七天历史和一天预报，输出列依次为 `case_id,time,prediction_mw`。每个样本按预报时间顺序输出 96 行，单位为 MW。
 
 ## 复现实验
 
@@ -39,6 +39,6 @@ python -X utf8 pvod.py ../Wanxiang-PVOD
 python -X utf8 evaluate.py
 ```
 
-实验结果写入 `results/`。验证排名和测试误差见 `pvod/validation_scores.csv`、`pvod/test_scores.csv`，场景比较见 `scenes.csv`，第三题分组误差与配对比较见 `summary.csv`、`change.csv`。
+实验结果写入 `results/`。验证排名和测试误差见 `pvod/validation_scores.csv`、`pvod/test_scores.csv`，场景比较见 `scenes.csv`，第三题各组误差和配对差值见 `summary.csv` 与 `change.csv`。`no_transition` 保留七日温差，仅去除昨日转移修正，`constant`、`ungated` 分别取固定指数 0.65、0.85，`full` 按预报与昨日状态动态调权。`signal.csv` 统计各指数组的实际切换比例，`by_period.csv` 按时段比较切换日误差。
 
 参数搜索种子为 0，抽图种子为 42。第三题预测过程确定，八日区组重抽样使用 NumPy 种子 2025，重复 5,000 次。

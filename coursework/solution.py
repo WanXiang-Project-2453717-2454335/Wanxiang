@@ -124,7 +124,6 @@ def _estimate(
     shape=True,
     temp=True,
     strength=None,
-    legacy=False,
     details=None,
 ):
     sites, lib, membership, soft = models
@@ -132,7 +131,7 @@ def _estimate(
     g = _days(forecast, "nwp_ghi")
     ref = _geometry(g)
     point = _features(forecast, ref)[0]
-    scales = (0.06, 0.025, 0.009, np.inf) if legacy else (0.06, 0.035, 0.0045, 0.02)
+    scales = (0.06, 0.035, 0.0045, 0.02)
     dist = (lib[:, :4] - point) / scales
     if not texture:
         dist[:, 1:] = 0

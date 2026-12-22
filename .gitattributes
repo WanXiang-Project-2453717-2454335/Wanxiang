@@ -1,0 +1,5 @@
+coursework/*.pdf binary
+coursework/*.pptx binary
+coursework/*.py text eol=lf
+coursework/*.csv text eol=lf
+coursework/requirements.txt text eol=lf

@@ -1,3 +1,13 @@
+# 《随机过程》期末作业 · 天气状态转移与次日光伏功率预测
+
+邹飞龙、卢丰源
+
+[实验报告](coursework/实验报告.pdf) · [课堂汇报](coursework/汇报.pptx) · [源代码与运行说明](coursework/) · [完整作业压缩包](随机过程期末作业.zip)
+
+本组在明月·万象路线 B 上复现光伏预测工作流，研究天气变化对历史观测价值的影响。第三题的预测程序为 [solution.py](coursework/solution.py)。在 `coursework` 目录运行 `python run.py` 即可执行课程自测，依赖与完整复现步骤见 [README](coursework/README.md)。
+
+---
+
 [中文](README.md) | [English](README.en.md)
 
 <div align="center">

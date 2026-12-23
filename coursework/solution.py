@@ -127,6 +127,12 @@ def _estimate(
     details=None,
 ):
     sites, lib, membership, soft = models
+    if not history["time"].is_monotonic_increasing:
+        history = history.sort_values("time")
+    forecast_order = None
+    if not forecast["time"].is_monotonic_increasing:
+        forecast_order = np.argsort(forecast["time"].to_numpy(), kind="mergesort")
+        forecast = forecast.iloc[forecast_order]
     coef, ratio, slope = sites[forecast.site.iloc[0]]
     g = _days(forecast, "nwp_ghi")
     ref = _geometry(g)
@@ -166,7 +172,12 @@ def _estimate(
     if shape:
         estimate += slope * (g - point[0] * ref)
     x = _design(np.maximum(estimate, 0), _days(forecast, "nwp_temp"))
-    return np.clip(x @ coef, 0, 1) * forecast.capacity_mw.to_numpy()
+    pred = np.clip(x @ coef, 0, 1) * forecast.capacity_mw.to_numpy()
+    if forecast_order is not None:
+        restored = np.empty_like(pred)
+        restored[forecast_order] = pred
+        return restored
+    return pred
 
 
 def predict(models, history, forecast):

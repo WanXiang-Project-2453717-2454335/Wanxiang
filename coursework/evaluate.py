@@ -66,7 +66,14 @@ def check_interface(df):
         assert np.isfinite(pred).all() and (pred >= 0).all()
         assert (pred <= forecast.capacity_mw.to_numpy()).all()
     assert pickle.dumps(models) == snapshot
-    note = "36 cases x 96 passed. Times, bounds, reverse order and immutable model verified."
+    sample_h, sample_f = next(iter(cases.values()))
+    perm_h = np.random.default_rng(0).permutation(len(sample_h))
+    perm_f = np.random.default_rng(1).permutation(len(sample_f))
+    base_pred = solution.predict(models, sample_h, sample_f)
+    shuf_pred = solution.predict(models, sample_h.iloc[perm_h], sample_f.iloc[perm_f])
+    np.testing.assert_allclose(shuf_pred, base_pred[perm_f], rtol=0, atol=1e-12)
+    assert pickle.dumps(models) == snapshot
+    note = "36 cases x 96 passed. Times, bounds, reverse order, shuffled rows and immutable model verified."
     (OUT / "interface.txt").write_text(note, encoding="utf-8")
     print(note)
 

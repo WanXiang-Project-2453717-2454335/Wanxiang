@@ -13,7 +13,7 @@ python -m pip install numpy==2.1.3 pandas==2.3.3
 python run.py
 ```
 
-默认验证取各站 12 月 7、15、23、31 日，昨日值法的 nMAE 为 2.4727%，本组模型为 1.4981%。
+默认验证取各站 12 月 7、15、23、31 日，昨日值法的 nMAE 为 2.4727%，本组模型为 1.3616%。
 
 文件评测使用 `python run.py input predictions.csv`。将课程提供的 `history.csv` 和 `forecast.csv` 放入 `input/`。每个样本输入同站七天历史和一天预报，输出列依次为 `case_id,time,prediction_mw`。每个样本按预报时间顺序输出 96 行，单位为 MW。
 

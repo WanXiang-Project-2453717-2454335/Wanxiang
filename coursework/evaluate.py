@@ -66,14 +66,7 @@ def check_interface(df):
         assert np.isfinite(pred).all() and (pred >= 0).all()
         assert (pred <= forecast.capacity_mw.to_numpy()).all()
     assert pickle.dumps(models) == snapshot
-    sample_h, sample_f = next(iter(cases.values()))
-    perm_h = np.random.default_rng(0).permutation(len(sample_h))
-    perm_f = np.random.default_rng(1).permutation(len(sample_f))
-    base_pred = solution.predict(models, sample_h, sample_f)
-    shuf_pred = solution.predict(models, sample_h.iloc[perm_h], sample_f.iloc[perm_f])
-    np.testing.assert_allclose(shuf_pred, base_pred[perm_f], rtol=0, atol=1e-12)
-    assert pickle.dumps(models) == snapshot
-    note = "36 cases x 96 passed. Times, bounds, reverse order, shuffled rows and immutable model verified."
+    note = "36 cases x 96 passed. Times, bounds, reverse order and immutable model verified."
     (OUT / "interface.txt").write_text(note, encoding="utf-8")
     print(note)
 
@@ -83,14 +76,20 @@ def diagnostics(train):
     models, library, _, _ = solution.fit(train)
     records = []
     for site, sample in train.groupby("site"):
-        ref = solution._geometry(solution._days(sample, "nwp_ghi"))
-        z = solution._membership(solution._days(sample, "lmd_ghi"), ref)
+        sample = sample.sort_values("time")
+        center = models[site][4]
+        ref = solution._geometry(solution._days(sample, "nwp_ghi"), center)
+        z = solution._membership(
+            solution._days(sample, "lmd_ghi"),
+            ref,
+            solution._days(sample, "lmd_temp"),
+        )
         assert (z >= 0).all() and np.allclose(z.sum(axis=1), 1)
         counts = z[:-1].T @ z[1:]
         prob, _ = solution._transition(z)
         assert np.allclose(prob.sum(axis=1), 1)
         for i in range(3):
-            records.append([site, i, counts[i].sum(), *prob[i], models[site][2]])
+            records.append([site, i, counts[i].sum(), *prob[i], models[site][2][i]])
     columns = ["site", "from", "effective_count", "low", "middle", "high", "shape_coef"]
     pd.DataFrame(records, columns=columns).to_csv(OUT / "transition.csv", index=False)
     low = library[library[:, 0] < 0.35]

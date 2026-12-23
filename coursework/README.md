@@ -13,9 +13,9 @@ python -m pip install numpy==2.1.3 pandas==2.3.3
 python run.py
 ```
 
-默认验证取各站 12 月 7、15、23、31 日，昨日值法的 nMAE 为 2.4727%，本组模型为 1.3616%。
+默认验证取各站 12 月 7、15、23、31 日，昨日值法的 nMAE 为 2.4727%，本组模型为 1.3643%。
 
-文件评测使用 `python run.py input predictions.csv`。将课程提供的 `history.csv` 和 `forecast.csv` 放入 `input/`。每个样本输入同站七天历史和一天预报，输出列依次为 `case_id,time,prediction_mw`。每个样本按预报时间顺序输出 96 行，单位为 MW。
+文件评测使用 `python run.py input predictions.csv`。将课程提供的 `history.csv` 和 `forecast.csv` 放入 `input/`。每个样本输入同站七天历史和一天预报，输出列依次为 `case_id,time,prediction_mw`。程序在内部按时间排序，按每个样本原始预报行序输出 96 行，单位为 MW。
 
 ## 复现实验
 
@@ -39,6 +39,17 @@ python -X utf8 pvod.py ../Wanxiang-PVOD
 python -X utf8 evaluate.py
 ```
 
-实验结果写入 `results/`。验证排名和测试误差见 `pvod/validation_scores.csv`、`pvod/test_scores.csv`，场景比较见 `scenes.csv`，第三题各组误差和配对差值见 `summary.csv` 与 `change.csv`。`no_transition` 保留七日温差，仅去除昨日转移修正，`constant`、`ungated` 分别取固定指数 0.65、0.85，`full` 按预报与昨日状态动态调权。`signal.csv` 统计各指数组的实际切换比例，`by_period.csv` 按时段比较切换日误差。
+实验结果写入 `results/`。验证排名和测试误差见 `pvod/validation_scores.csv`、`pvod/test_scores.csv`，场景比较见 `scenes.csv`，第三题各组误差和配对差值见 `summary.csv` 与 `change.csv`。`no_transition` 保留七日温差，仅去除七日滤波后的状态转移修正，`constant`、`ungated` 分别取固定指数 0.65、0.85，`full` 按预报与昨日状态动态调权。`signal.csv` 统计各指数组的实际切换比例，`by_period.csv` 按时段比较切换日误差。
 
 参数搜索种子为 0，抽图种子为 42。第三题预测过程确定，八日区组重抽样使用 NumPy 种子 2025，重复 5,000 次。
+
+## 评价与复核
+
+三个场站分别采用前 93、173、253 天的训练数据，每轮固定模型预测随后 80 天。720 个场站日的 nMAE 为 2.5856%，课程岭回归为 3.4284%。每个 8 天区间取末日得到 90 个不重叠样本，两者分别为 2.7004% 与 3.6707%。分组与误差差值按原始数值计算后舍入。默认自测和逐日回放均来自公开数据，不能代表正式盲测成绩。
+
+预测接口要求同站、完整的 15 分钟网格，时间戳唯一。模型在站内按时序拟合，预测时只使用当前样本的七天观测和当天预报。接口自检用 36 个公开样本检查文件交错排序、四种行序、重复行索引、全零辐照、输入与模型不变性，详见 results/interface.txt。该自检不计入精度统计。乱序测试随机种子为 7、42、43 和 2025。
+
+- 表 5 对应 transition.csv，表 6 至表 8 对应 summary.csv。jump_1 与 jump_2 分别表示事后跨一档与跨两档。
+- 表 9 对应 summary.csv 与 intervals.csv。grid 使用首末正值中点、正值点数及 1.2 次幂。single_slope 每站仅拟合一个起伏系数。yesterday_only 取消七日递推，仍保留转移矩阵与七日温差。ols 在相同白昼样本上改用普通最小二乘。mean_target 仅用总量比，no_temp_state 去除状态估计中的实测温度波动，interpolated 用累计权重中点线性插值代替跨日离散中位数。
+- 表 10 对应 by_period.csv。图 4 根据 examples.csv 绘制，按固定指数 0.85 与自适应方法的误差差值，从 297 个切换日中选取两个极值。
+- 运行 evaluate.py 会在当前源码目录下生成 results 子目录。请在可写目录中解压，使用正常 Python 模式运行，以保留测试断言。

@@ -1,4 +1,4 @@
-"""次日光伏预测。连续太阳相位模板消除栅格锯齿，结合七日状态滤波与 L1 功率恢复。"""
+"""次日光伏预测。连续日照模板、七日软状态滤波、相似日加权中位数及功率恢复。"""
 
 import numpy as np
 
@@ -24,15 +24,17 @@ def _solar_center(g):
     return float(((g[top] * TIME).sum(axis=1) / np.maximum(totals[top], 1e-6)).mean())
 
 
-def _geometry(g, center=None):
+def _geometry(g, center):
     """按连续太阳正午与首末亚格点外推日长构造晴空参考模板。"""
     light = g > 0
     n = len(g)
-    if center is None:
-        totals = g.sum(axis=1)
-        c = np.where(totals > 0, (g * TIME).sum(axis=1) / np.maximum(totals, 1e-6), 48.0)[:, None]
-    else:
-        c = center
+    if center is None:  # 仅供离散日照模板对照实验使用
+        width = light.sum(axis=1)
+        c = ((light.argmax(axis=1) + 95 - light[:, ::-1].argmax(axis=1)) / 2)[:, None]
+        phase = np.pi * (TIME - c) / np.maximum(width[:, None], 1)
+        peak = np.maximum(750 + 18 * (width - 48), 100)
+        return np.maximum(np.cos(phase), 0) ** 1.2 * light * peak[:, None]
+    c = center
     first = light.argmax(axis=1)
     last = 95 - light[:, ::-1].argmax(axis=1)
     idx = np.arange(n)
@@ -52,7 +54,7 @@ def _level(g, ref):
 
 
 def _l1_level(obs, ref):
-    """以参考曲线为权重求日内透过率的连续插值中位数，抑制短时厚云离群拖拽。"""
+    """日内透过率的加权插值分位数，仅用于构造训练目标。"""
     out = np.zeros(len(obs))
     for d in range(len(obs)):
         r = ref[d]
@@ -118,7 +120,8 @@ def _irls_l1(x, y, iters=12):
     return coef
 
 
-def _fit(train, *, soft=True, pooled=True):
+def _fit(train, *, soft=True, pooled=True, continuous=True, robust=True,
+         state_slopes=True, temp_state=True, share=L1_SHARE):
     """分站估计连续太阳相位、L1 功率系数、转移矩阵与分状态起伏系数，三站共建相似日库。"""
     sites, library, states = {}, [], []
     for site, df in train.groupby("site"):
@@ -126,20 +129,23 @@ def _fit(train, *, soft=True, pooled=True):
         g = _days(df, "nwp_ghi")
         lmd = _days(df, "lmd_ghi")
         lt = _days(df, "lmd_temp")
-        center = _solar_center(g)
+        center = _solar_center(g) if continuous else None
         ref = _geometry(g, center)
         level_sum = _level(lmd, ref)
-        target_level = (1.0 - L1_SHARE) * level_sum + L1_SHARE * _l1_level(lmd, ref)
+        target_level = (1.0 - share) * level_sum + share * _l1_level(lmd, ref)
         x = _design(lmd, lt)
         y = (df.power_mw / df.capacity_mw).to_numpy()
         day_mask = lmd.ravel() > 0
-        coef = _irls_l1(x[day_mask], y[day_mask])
+        if robust:
+            coef = _irls_l1(x[day_mask], y[day_mask])
+        else:
+            coef = np.linalg.lstsq(x[day_mask], y[day_mask], rcond=None)[0]
         dev = g - _level(g, ref)[:, None] * ref
         obs = lmd - level_sum[:, None] * ref
-        z = _membership(lmd, ref, lt, soft=soft)
+        z = _membership(lmd, ref, lt if temp_state else None, soft=soft)
         slopes = np.zeros(3)
         for st in range(3):
-            w = z[:, st][:, None]
+            w = z[:, st][:, None] if state_slopes else 1.0
             slopes[st] = np.clip(np.sum(w * dev * obs) / max(np.sum(w * dev**2), 1.0), 0.0, 1.0)
         states.append(z[7:])
         trans, local = _transition(z)
@@ -155,7 +161,7 @@ def _fit(train, *, soft=True, pooled=True):
     ratios = {}
     for site, (coef, trans, slopes, local, center) in sites.items():
         base = common if pooled else local
-        ratios[site] = (coef, trans / np.maximum(base, 1e-12), slopes, trans, center)
+        ratios[site] = (coef, trans / np.maximum(base, 1e-12), slopes, trans, center, temp_state)
     return ratios, lib[order], membership, soft
 
 
@@ -174,10 +180,19 @@ def _estimate(
     shape=True,
     temp=True,
     strength=None,
+    filtering=True,
+    interpolate=False,
     details=None,
 ):
     sites, lib, membership, soft = models
-    coef, ratio, slopes, trans, center = sites[forecast.site.iloc[0]]
+    # 按时间构造日曲线和递推状态，再用位置逆置换恢复调用者的行序。
+    if not history["time"].is_monotonic_increasing:
+        history = history.sort_values("time", kind="stable")
+    order = None
+    if not forecast["time"].is_monotonic_increasing:
+        order = np.argsort(forecast["time"].to_numpy(), kind="stable")
+        forecast = forecast.iloc[order]
+    coef, ratio, slopes, trans, center, temp_state = sites[forecast.site.iloc[0]]
     g = _days(forecast, "nwp_ghi")
     ref = _geometry(g, center)
     point = _features(forecast, ref)[0]
@@ -195,8 +210,8 @@ def _estimate(
         hlmd = _days(history, "lmd_ghi")
         hlt = _days(history, "lmd_temp")
         href = _geometry(hg, center)
-        zs = _membership(hlmd, href, hlt, soft=soft)
-        if soft:
+        zs = _membership(hlmd, href, hlt if temp_state else None, soft=soft)
+        if soft and filtering:
             post = zs[0].copy()
             for idx_t in range(1, len(zs)):
                 post = (post @ trans) * (zs[idx_t] + 0.02)
@@ -219,15 +234,24 @@ def _estimate(
     post_comp = (weights @ membership) / weights.sum()
     slope = float(post_comp @ slopes)
     cdf = np.cumsum(weights)
-    probs = (cdf - 0.5 * weights) / cdf[-1]
-    median = float(np.interp(0.5, probs, lib[:, -1]))
+    if interpolate:  # 对照实验，原连续插值方案
+        probs = (cdf - 0.5 * weights) / cdf[-1]
+        median = float(np.interp(0.5, probs, lib[:, -1]))
+    else:
+        # lib 已按有效水平排序。首次达到总权重一半的值最小化加权绝对偏差。
+        median = float(lib[np.searchsorted(cdf, cdf[-1] / 2), -1])
     if details is not None:
         details["level"] = median
     estimate = median * ref
     if shape:
         estimate += slope * (g - point[0] * ref)
     x = _design(np.maximum(estimate, 0.0), _days(forecast, "nwp_temp"))
-    return np.clip(x @ coef, 0.0, 1.0) * forecast.capacity_mw.to_numpy()
+    pred = np.clip(x @ coef, 0.0, 1.0) * forecast.capacity_mw.to_numpy()
+    if order is not None:
+        restored = np.empty_like(pred)
+        restored[order] = pred
+        return restored
+    return pred
 
 
 def predict(models, history, forecast):

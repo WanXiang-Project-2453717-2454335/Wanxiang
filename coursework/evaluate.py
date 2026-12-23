@@ -18,6 +18,8 @@ import solution
 
 OUT = Path(__file__).resolve().parent / "results"
 OPTIONS = {
+    "yesterday_only": {"filtering": False},
+    "interpolated": {"interpolate": True},
     "constant": {"strength": 0.65},
     "ungated": {"strength": 0.85},
     "no_history": {"prior": False, "temp": False},
@@ -26,7 +28,14 @@ OPTIONS = {
     "no_texture": {"texture": False},
     "no_shape": {"shape": False},
 }
-METHODS = ["naive", "ridge", "hard", "local", *OPTIONS, "full"]
+FIT_OPTIONS = {
+    "grid": {"continuous": False},
+    "ols": {"robust": False},
+    "single_slope": {"state_slopes": False},
+    "no_temp_state": {"temp_state": False},
+    "mean_target": {"share": 0.0},
+}
+METHODS = ["naive", "ridge", "hard", "local", *FIT_OPTIONS, *OPTIONS, "full"]
 
 
 def check(df):
@@ -49,7 +58,8 @@ def check_interface(df):
         path = Path(folder)
         for j, name in enumerate(["history", "forecast"]):
             data = [pair[j].assign(case_id=cid) for cid, pair in cases.items()]
-            pd.concat(data).to_csv(path / f"{name}.csv", index=False)
+            shuffled = pd.concat(data).sample(frac=1, random_state=42+j)
+            shuffled.to_csv(path / f"{name}.csv", index=False)
         output = path / "predictions.csv"
         subprocess.run(
             [sys.executable, "run.py", path, output], cwd=OUT.parent, check=True
@@ -58,15 +68,29 @@ def check_interface(df):
     assert len(saved) == 36 * 96
     models = solution.fit(df)
     snapshot = pickle.dumps(models)
+    rng = np.random.default_rng(2025)
     for cid, (history, forecast) in reversed(cases.items()):
         rows = saved[saved.case_id == cid]
         pred = solution.predict(models, history, forecast)
+        assert np.array_equal(rows.time.to_numpy(), shuffled[shuffled.case_id == cid].time.to_numpy())
+        rows = rows.sort_values("time")
         assert np.array_equal(rows.time.to_numpy(), forecast.time.to_numpy())
         np.testing.assert_allclose(rows.prediction_mw, pred, rtol=0, atol=1e-10)
         assert np.isfinite(pred).all() and (pred >= 0).all()
         assert (pred <= forecast.capacity_mw.to_numpy()).all()
+        ih, jf = np.arange(len(history)), np.arange(len(forecast))
+        ph, pf = rng.permutation(ih), rng.permutation(jf)
+        for hi, fi in [(ph, jf), (ih, pf), (ph, pf), (ih[::-1], jf[::-1])]:
+            h, f = history.iloc[hi].copy(), forecast.iloc[fi].copy()
+            h.index, f.index = np.zeros(len(h), int), np.zeros(len(f), int)
+            h0, f0 = h.copy(), f.copy()
+            np.testing.assert_allclose(solution.predict(models, h, f), pred[fi], atol=1e-12, rtol=0)
+            assert h.equals(h0) and f.equals(f0)
+        zero = solution.predict(models, history, forecast.assign(nwp_ghi=0.0))
+        assert zero.shape == (96,) and np.all(zero == 0)
     assert pickle.dumps(models) == snapshot
-    note = "36 cases x 96 passed. Times, bounds, reverse order and immutable model verified."
+    assert pickle.dumps(solution.fit(df.sample(frac=1, random_state=7))) == snapshot
+    note = "36 cases x 96 passed. Times, bounds, shuffled file, four permutations, duplicate indices, zero irradiation, training shuffle and immutable model verified."
     (OUT / "interface.txt").write_text(note, encoding="utf-8")
     print(note)
 
@@ -105,6 +129,7 @@ def replay(df):
         models = solution.fit(train)
         hard = solution._fit(train, soft=False, pooled=False)
         local_models = solution._fit(train, pooled=False)
+        variants = {k: solution._fit(train, **kw) for k, kw in FIT_OPTIONS.items()}
         public = end == 333
         days = range(333, 365) if public else range(end, 93 if end == 53 else end + 80)
         for site, sample in df.groupby("site"):
@@ -138,6 +163,8 @@ def replay(df):
                     "hard": solution.predict(hard, history, forecast),
                     "local": solution.predict(local_models, history, forecast),
                 }
+                for name, variant in variants.items():
+                    pred[name] = solution.predict(variant, history, forecast)
                 for name, flags in OPTIONS.items():
                     pred[name] = solution._estimate(models, history, forecast, **flags)
                 details = {}
@@ -152,7 +179,7 @@ def replay(df):
                 assert ((pred["full"] >= 0) & (pred["full"] <= cap)).all()
                 # 事后标记状态切换，仅用于分层统计。
                 pair = sample.iloc[(j - 1) * 96 : (j + 1) * 96]
-                ref = solution._geometry(solution._days(pair, "nwp_ghi"))
+                ref = solution._geometry(solution._days(pair, "nwp_ghi"), models[0][site][4])
                 k = solution._level(solution._days(pair, "lmd_ghi"), ref)
                 prev, now = np.digitize(k, solution.EDGES)
                 records.append(
@@ -162,6 +189,7 @@ def replay(df):
                         train_days=end,
                         block_end=(j - end) % 8 == 7,
                         change=prev != now,
+                        jump=abs(int(prev)-int(now)),
                         yesterday=k[0],
                         today=k[1],
                         **details,
@@ -213,6 +241,8 @@ def summarize(daily):
         tables[str(key)] = group
     for key, group in dev.groupby("change"):
         tables["switch" if key else "stable"] = group
+    for jump, group in dev.groupby("jump"):
+        tables[f"jump_{jump}"] = group
     for label, data in [("early", tables["early"]), ("tail", tail)]:
         for key, group in data.groupby("change"):
             tables[label + ("_switch" if key else "_stable")] = group
